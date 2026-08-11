@@ -36,7 +36,119 @@ st.set_page_config(
     layout="wide"
 )
 
+# ============================================================
+# JOB ROLE SKILL DATABASE
+# ============================================================
 
+ROLE_SKILLS = {
+
+    "Data Analyst": [
+        "python",
+        "sql",
+        "excel",
+        "power bi",
+        "tableau",
+        "pandas",
+        "numpy",
+        "statistics"
+    ],
+
+    "Data Scientist": [
+        "python",
+        "machine learning",
+        "statistics",
+        "pandas",
+        "numpy",
+        "scikit-learn",
+        "sql",
+        "data science"
+    ],
+
+    "Machine Learning Engineer": [
+        "python",
+        "machine learning",
+        "scikit-learn",
+        "tensorflow",
+        "pytorch",
+        "numpy",
+        "pandas",
+        "deep learning",
+        "git"
+    ],
+
+    "AI Engineer": [
+        "python",
+        "machine learning",
+        "deep learning",
+        "tensorflow",
+        "pytorch",
+        "nlp",
+        "computer vision",
+        "git"
+    ],
+
+    "Business Analyst": [
+        "excel",
+        "sql",
+        "power bi",
+        "tableau",
+        "statistics",
+        "business analysis",
+        "communication"
+    ],
+
+    "BI Analyst": [
+        "sql",
+        "power bi",
+        "tableau",
+        "excel",
+        "data visualization",
+        "statistics"
+    ],
+
+    "Data Engineer": [
+        "python",
+        "sql",
+        "spark",
+        "hadoop",
+        "etl",
+        "aws",
+        "azure",
+        "data engineering"
+    ],
+
+    "NLP Engineer": [
+        "python",
+        "nlp",
+        "machine learning",
+        "deep learning",
+        "tensorflow",
+        "pytorch",
+        "transformers",
+        "hugging face"
+    ],
+
+    "Computer Vision Engineer": [
+        "python",
+        "computer vision",
+        "opencv",
+        "deep learning",
+        "tensorflow",
+        "pytorch",
+        "cnn",
+        "image processing"
+    ],
+
+    "Python Developer": [
+        "python",
+        "django",
+        "flask",
+        "fastapi",
+        "sql",
+        "git",
+        "api"
+    ]
+}
 menu = st.sidebar.radio(
     "📌 Navigation",
     [
@@ -723,90 +835,325 @@ elif menu == "🧠 Skill Gap":
 
     st.title("🧠 Skill Gap Analysis")
     
+# ============================================================
+# 💼 JOB RECOMMENDATION
+# ============================================================
+
 elif menu == "💼 Job Recommendation":
 
     st.title("💼 AI Job Recommendation")
 
-    # Check if resume has been uploaded
+    st.write(
+        "Get job-role recommendations based on the technical skills "
+        "extracted from your uploaded resume."
+    )
+
+    st.markdown("---")
+
+    # --------------------------------------------------------
+    # Check Resume
+    # --------------------------------------------------------
+
     if "resume_skills" not in st.session_state:
 
-        st.warning("📄 Please upload your resume first from the ATS Score page.")
+        st.warning(
+            "📄 Please upload your resume first from the ATS Score page."
+        )
 
     else:
 
         candidate_skills = st.session_state["resume_skills"]
 
-        # Remove duplicate skills
-        candidate_skills = list(set(candidate_skills))
+        # Normalize skills
+        candidate_skills = sorted(
+            list(
+                set(
+                    skill.lower().strip()
+                    for skill in candidate_skills
+                    if skill
+                )
+            )
+        )
 
-        st.subheader("✅ Resume Skills")
+        # ----------------------------------------------------
+        # No Skills Found
+        # ----------------------------------------------------
 
-        if len(candidate_skills) == 0:
+        if not candidate_skills:
 
-            st.error("❌ No technical skills found in your resume.")
-            st.stop()
+            st.error(
+                "❌ No technical skills were detected in your resume."
+            )
 
-        st.write(", ".join(candidate_skills))
-
-        recommendations = []
-
-        # Calculate Match Score
-        for _, row in jobs_df.iterrows():
-
-            description = str(row["Job Description"]).lower()
-
-            score = 0
-
-            for skill in candidate_skills:
-
-                if skill.lower() in description:
-                    score += 1
-
-            recommendations.append(score)
-
-        jobs_df["Match Score"] = recommendations
-
-        # Keep only jobs with at least 2 matched skills
-        top_jobs = jobs_df[jobs_df["Match Score"] >= 2]
-
-        if top_jobs.empty:
-
-            st.error("❌ No jobs recommended for your resume.")
+            st.info(
+                "Please upload a resume containing technical skills "
+                "such as Python, SQL, Machine Learning, Excel, etc."
+            )
 
         else:
 
-            top_jobs = top_jobs.sort_values(
-                by="Match Score",
-                ascending=False
-            ).head(10)
+            # ------------------------------------------------
+            # Display Resume Skills
+            # ------------------------------------------------
 
-            st.success(f"🎯 {len(top_jobs)} Matching Jobs Found")
+            st.subheader("🧠 Skills Detected From Your Resume")
 
-            for _, row in top_jobs.iterrows():
+            skill_cols = st.columns(4)
 
-                match_percent = int(
-                    (row["Match Score"] / len(candidate_skills)) * 100
+            for i, skill in enumerate(candidate_skills):
+
+                skill_cols[i % 4].success(
+                    skill.title()
                 )
 
-                if match_percent > 100:
-                    match_percent = 100
+            st.markdown("---")
+
+            # ------------------------------------------------
+            # Calculate Role Match
+            # ------------------------------------------------
+
+            recommendations = []
+
+            for role, required_skills in ROLE_SKILLS.items():
+
+                required_skills = [
+                    skill.lower().strip()
+                    for skill in required_skills
+                ]
+
+                matched = [
+                    skill
+                    for skill in required_skills
+                    if skill in candidate_skills
+                ]
+
+                missing = [
+                    skill
+                    for skill in required_skills
+                    if skill not in candidate_skills
+                ]
+
+                if len(required_skills) > 0:
+
+                    match_percentage = (
+                        len(matched) /
+                        len(required_skills)
+                    ) * 100
+
+                else:
+
+                    match_percentage = 0
+
+                recommendations.append({
+                    "Role": role,
+                    "Match": match_percentage,
+                    "Matched Skills": matched,
+                    "Missing Skills": missing
+                })
+
+            # ------------------------------------------------
+            # Convert to DataFrame
+            # ------------------------------------------------
+
+            recommendation_df = pd.DataFrame(
+                recommendations
+            )
+
+            # Sort by highest match
+            recommendation_df = recommendation_df.sort_values(
+                by="Match",
+                ascending=False
+            )
+
+            # ------------------------------------------------
+            # Remove Very Low Matches
+            # ------------------------------------------------
+
+            recommendation_df = recommendation_df[
+                recommendation_df["Match"] >= 20
+            ]
+
+            # ------------------------------------------------
+            # No Suitable Role
+            # ------------------------------------------------
+
+            if recommendation_df.empty:
+
+                st.error(
+                    "❌ No suitable job roles were found for your "
+                    "current skills."
+                )
+
+                st.info(
+                    "Try adding more technical skills to your resume."
+                )
+
+            else:
+
+                # ------------------------------------------------
+                # Top Recommendation
+                # ------------------------------------------------
+
+                best_role = recommendation_df.iloc[0]
+
+                st.subheader("🏆 Best Matching Career Role")
+
+                st.success(
+                    f"🎯 {best_role['Role']} "
+                    f"— {best_role['Match']:.0f}% Match"
+                )
+
+                st.write(
+                    "This role has the highest skill overlap "
+                    "with your resume."
+                )
 
                 st.markdown("---")
 
-                st.subheader(f"💼 {row['Job Title']}")
+                # ------------------------------------------------
+                # Top 5 Recommendations
+                # ------------------------------------------------
 
-                st.write(f"🏢 Company : {row['Company Name']}")
-                st.write(f"📍 Location : {row['Location']}")
+                st.subheader("💼 Recommended Job Roles")
 
-                st.progress(match_percent)
+                top_recommendations = recommendation_df.head(5)
 
-                st.write(f"⭐ Match Score : {match_percent}%")
+                for _, rec in top_recommendations.iterrows():
 
-                with st.expander("📄 View Job Description"):
-                    st.write(row["Job Description"])
-                    
+                    match = rec["Match"]
 
-    
+                    if match >= 80:
+                        status = "🟢 Excellent Match"
+
+                    elif match >= 60:
+                        status = "🟡 Good Match"
+
+                    elif match >= 40:
+                        status = "🟠 Moderate Match"
+
+                    else:
+                        status = "🔴 Low Match"
+
+                    st.markdown("---")
+
+                    st.subheader(
+                        f"💼 {rec['Role']}"
+                    )
+
+                    st.write(
+                        f"⭐ Match Score: {match:.0f}%"
+                    )
+
+                    st.write(status)
+
+                    st.progress(
+                        int(min(match, 100))
+                    )
+
+                    # --------------------------------------------
+                    # Matched Skills
+                    # --------------------------------------------
+
+                    if rec["Matched Skills"]:
+
+                        st.write(
+                            "✅ Matched Skills:"
+                        )
+
+                        st.write(
+                            ", ".join(
+                                skill.title()
+                                for skill in rec["Matched Skills"]
+                            )
+                        )
+
+                    # --------------------------------------------
+                    # Missing Skills
+                    # --------------------------------------------
+
+                    if rec["Missing Skills"]:
+
+                        with st.expander(
+                            "📌 Skills to Improve"
+                        ):
+
+                            st.write(
+                                ", ".join(
+                                    skill.title()
+                                    for skill in rec["Missing Skills"]
+                                )
+                            )
+
+                # ------------------------------------------------
+                # Recommendation Chart
+                # ------------------------------------------------
+
+                st.markdown("---")
+
+                st.subheader(
+                    "📊 Career Role Match Comparison"
+                )
+
+                chart_df = recommendation_df.head(8).copy()
+
+                fig = px.bar(
+                    chart_df,
+                    x="Match",
+                    y="Role",
+                    orientation="h",
+                    text="Match",
+                    title="Resume Skill Match by Job Role"
+                )
+
+                fig.update_traces(
+                    texttemplate="%{text:.0f}%",
+                    textposition="outside"
+                )
+
+                fig.update_layout(
+                    xaxis_title="Skill Match (%)",
+                    yaxis_title="Job Role",
+                    xaxis_range=[0, 105]
+                )
+
+                st.plotly_chart(
+                    fig,
+                    use_container_width=True
+                )
+
+                # ------------------------------------------------
+                # Career Advice
+                # ------------------------------------------------
+
+                st.markdown("---")
+
+                st.subheader(
+                    "💡 Career Recommendation"
+                )
+
+                if best_role["Match"] >= 80:
+
+                    st.success(
+                        f"Your resume is strongly aligned with "
+                        f"{best_role['Role']}. Focus on projects and "
+                        f"experience related to this role."
+                    )
+
+                elif best_role["Match"] >= 60:
+
+                    st.info(
+                        f"You have a good foundation for "
+                        f"{best_role['Role']}. Add the missing skills "
+                        f"shown above to improve your profile."
+                    )
+
+                else:
+
+                    st.warning(
+                        f"Your current profile has limited alignment "
+                        f"with {best_role['Role']}. Consider developing "
+                        f"the missing technical skills."
+                    )
 elif menu == "📈 Salary Analytics":
 
     st.title("📈 Salary Analytics Dashboard")
