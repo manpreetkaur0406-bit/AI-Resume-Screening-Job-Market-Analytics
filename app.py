@@ -13,6 +13,18 @@ except ImportError:
     DOCX_AVAILABLE = False
 
 # FIX 1: set_page_config must be the FIRST Streamlit command
+# scikit-learn is needed only for the ML salary model. If it is missing, the app still runs.
+try:
+    from sklearn.compose import ColumnTransformer
+    from sklearn.ensemble import RandomForestRegressor
+    from sklearn.metrics import mean_absolute_error, r2_score
+    from sklearn.model_selection import train_test_split
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import OneHotEncoder
+    SKLEARN_AVAILABLE = True
+except ImportError:
+    SKLEARN_AVAILABLE = False
+
 st.set_page_config(
     page_title="AI Resume Screening & Job Market Analytics",
     page_icon="🤖",
@@ -49,6 +61,14 @@ if salary_df is not None:
     salary_df = salary_df.drop(columns=["Unnamed: 0"], errors="ignore")
     salary_df["salary_in_inr"] = salary_df["salary_in_usd"] * USD_TO_INR
 
+    # Readable labels instead of short codes
+    salary_df["experience_level"] = salary_df["experience_level"].map(
+        {"EN": "Entry", "MI": "Mid", "SE": "Senior", "EX": "Executive"}
+    ).fillna(salary_df["experience_level"])
+    salary_df["remote_label"] = salary_df["remote_ratio"].map(
+        {0: "On-site", 50: "Hybrid", 100: "Remote"}
+    ).fillna(salary_df["remote_ratio"].astype(str))
+
 
 # ============================================================
 # SKILL DATA
@@ -75,16 +95,32 @@ SKILL_DATABASE = [
     "computer vision", "matplotlib", "plotly",
 ]
 
-ATS_REQUIRED_SKILLS = [
-    "python", "sql", "excel", "power bi",
-    "machine learning", "statistics", "git", "pandas",
-]
+# Include every role skill so role-wise ATS scoring can detect all of them
+SKILL_DATABASE = sorted(set(SKILL_DATABASE) | {s for skills in ROLE_SKILLS.values() for s in skills})
+
+
+def skill_pattern(skill):
+    """Whole-word regex, so 'r' does not match every word."""
+    return rf"(?<![a-z0-9]){re.escape(skill)}(?![a-z0-9])"
 
 
 def has_skill(skill, text):
-    """FIX 6: whole-word match, so 'r' does not match every word."""
-    pattern = rf"(?<![a-z0-9]){re.escape(skill)}(?![a-z0-9])"
-    return re.search(pattern, text) is not None
+    return re.search(skill_pattern(skill), text) is not None
+
+
+def resume_quality_checks(text):
+    """Basic resume quality checks used for the 30% quality part of the ATS score."""
+    words = len(text.split())
+    return {
+        "Email address": bool(re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", text)),
+        "Phone number": bool(re.search(r"\+?\d[\d\s\-()]{8,}\d", text)),
+        "Education section": any(w in text for w in ["education", "bachelor", "b.tech", "degree", "university", "college"]),
+        "Experience / Internship": any(w in text for w in ["experience", "internship", "work history"]),
+        "Projects": "project" in text,
+        "Skills section": "skills" in text,
+        "LinkedIn / GitHub link": "linkedin" in text or "github" in text,
+        "Good length (200-1200 words)": 200 <= words <= 1200,
+    }
 
 
 def estimate_to_inr(text):
@@ -102,6 +138,28 @@ def jobs_with_inr(df):
         df["Salary Estimate (INR)"] = df["Salary Estimate"].apply(estimate_to_inr)
         df = df.drop(columns=["Salary Estimate"])
     return df
+
+
+ML_FEATURES = ["job_title", "experience_level", "employment_type",
+               "company_size", "remote_label", "company_location", "work_year"]
+ML_CATEGORICAL = ["job_title", "experience_level", "employment_type",
+                  "company_size", "remote_label", "company_location"]
+
+if SKLEARN_AVAILABLE:
+    @st.cache_resource(show_spinner="Training Random Forest model...")
+    def train_salary_model(data):
+        X, y = data[ML_FEATURES], data["salary_in_inr"]
+        X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+        model = Pipeline([
+            ("prep", ColumnTransformer(
+                [("cat", OneHotEncoder(handle_unknown="ignore"), ML_CATEGORICAL)],
+                remainder="passthrough")),
+            ("rf", RandomForestRegressor(n_estimators=200, min_samples_leaf=2,
+                                         random_state=42, n_jobs=-1)),
+        ])
+        model.fit(X_train, y_train)
+        pred = model.predict(X_test)
+        return model, r2_score(y_test, pred), mean_absolute_error(y_test, pred)
 
 
 def need_salary_data():
@@ -187,7 +245,7 @@ elif menu == "📊 EDA":
     company_size = col3.selectbox("Company Size", ["All"] + sorted(df["company_size"].unique()))
 
     col4, col5, col6 = st.columns(3)
-    remote = col4.selectbox("Remote Ratio", ["All"] + sorted(df["remote_ratio"].astype(str).unique()))
+    remote = col4.selectbox("Remote Ratio", ["All"] + sorted(df["remote_label"].unique()))
     work_year = col5.selectbox("Work Year", ["All"] + sorted(df["work_year"].astype(str).unique()))
     country = col6.selectbox("Country", ["All"] + sorted(df["company_location"].unique()))
 
@@ -199,7 +257,7 @@ elif menu == "📊 EDA":
     if company_size != "All":
         filtered_df = filtered_df[filtered_df["company_size"] == company_size]
     if remote != "All":
-        filtered_df = filtered_df[filtered_df["remote_ratio"].astype(str) == remote]
+        filtered_df = filtered_df[filtered_df["remote_label"] == remote]
     if work_year != "All":
         filtered_df = filtered_df[filtered_df["work_year"].astype(str) == work_year]
     if country != "All":
@@ -263,7 +321,7 @@ elif menu == "📊 EDA":
 
     # Remote work
     st.subheader("🏠 Remote Work Distribution")
-    remote_df = filtered_df["remote_ratio"].value_counts().reset_index()
+    remote_df = filtered_df["remote_label"].value_counts().reset_index()
     remote_df.columns = ["Remote Ratio", "Count"]
     st.plotly_chart(px.pie(remote_df, names="Remote Ratio", values="Count",
                            title="Remote Work Ratio"), use_container_width=True)
@@ -313,6 +371,8 @@ elif menu == "📊 EDA":
 elif menu == "📄 ATS Score":
     st.title("📄 ATS Resume Score")
 
+    target_role = st.selectbox("🎯 Target Job Role", list(ROLE_SKILLS.keys()))
+
     uploaded_file = st.file_uploader(
         "Upload Resume", type=["pdf", "docx"], help="Supported formats: PDF, DOCX"
     )
@@ -356,13 +416,26 @@ elif menu == "📄 ATS Score":
     resume_skills = sorted({s for s in SKILL_DATABASE if has_skill(s, resume_text)})
     st.session_state["resume_skills"] = resume_skills
 
-    matched_skills = [s for s in ATS_REQUIRED_SKILLS if s in resume_skills]
-    missing_skills = [s for s in ATS_REQUIRED_SKILLS if s not in resume_skills]
-    ats_score = len(matched_skills) / len(ATS_REQUIRED_SKILLS) * 100
+    # Role-wise skill match
+    required_skills = ROLE_SKILLS[target_role]
+    matched_skills = [s for s in required_skills if s in resume_skills]
+    missing_skills = [s for s in required_skills if s not in resume_skills]
+    skill_score = len(matched_skills) / len(required_skills) * 100
+
+    # Resume quality checks
+    quality_checks = resume_quality_checks(resume_text)
+    quality_score = sum(quality_checks.values()) / len(quality_checks) * 100
+
+    # Overall ATS score = 70% skill match + 30% resume quality
+    ats_score = 0.7 * skill_score + 0.3 * quality_score
 
     st.subheader("📊 ATS Score")
-    st.metric("Score", f"{ats_score:.0f}%")
-    st.progress(int(ats_score))
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Overall ATS Score", f"{ats_score:.0f}%")
+    m2.metric(f"Skill Match ({target_role})", f"{skill_score:.0f}%")
+    m3.metric("Resume Quality", f"{quality_score:.0f}%")
+    st.progress(int(min(ats_score, 100)))
+    st.caption("Overall score = 70% skill match + 30% resume quality.")
 
     st.subheader("✅ Skills Found")
     if resume_skills:
@@ -383,6 +456,10 @@ elif menu == "📄 ATS Score":
             st.error(skill.title())
     else:
         st.success("Excellent! Your resume contains all required skills.")
+
+    st.subheader("🧾 Resume Quality Checklist")
+    for label, ok in quality_checks.items():
+        st.write(f"{'✅' if ok else '❌'} {label}")
 
     st.subheader("💡 ATS Feedback")
     if ats_score >= 80:
@@ -490,6 +567,46 @@ elif menu == "💼 Job Recommendation":
         st.warning(f"Your current profile has limited alignment with {best_role['Role']}. "
                    f"Consider developing the missing technical skills.")
 
+    # ---------- Real job matching from DataAnalyst.csv.zip ----------
+    st.markdown("---")
+    st.subheader("🧾 Top Matching Live Jobs")
+
+    needed_cols = ["Job Title", "Job Description", "Company Name", "Location"]
+    if jobs_df is None or not all(c in jobs_df.columns for c in needed_cols):
+        st.warning("Job listings dataset (DataAnalyst.csv.zip) is not available or has different columns.")
+    else:
+        jobs = jobs_df.copy()
+        desc = jobs["Job Description"].astype(str).str.lower()
+
+        match_counts = pd.Series(0, index=jobs.index)
+        for skill in candidate_skills:
+            match_counts += desc.str.contains(skill_pattern(skill), regex=True).astype(int)
+        jobs["Match Count"] = match_counts
+
+        min_match = min(2, len(candidate_skills))
+        top_jobs = (jobs[jobs["Match Count"] >= min_match]
+                    .sort_values("Match Count", ascending=False).head(10))
+
+        if top_jobs.empty:
+            st.error("❌ No job listings matched your skills.")
+        else:
+            st.success(f"🎯 {len(top_jobs)} Matching Jobs Found")
+            for idx, row in top_jobs.iterrows():
+                percent = min(int(row["Match Count"] / len(candidate_skills) * 100), 100)
+                job_skills = [s for s in candidate_skills if has_skill(s, desc[idx])]
+                company = str(row["Company Name"]).split("\n")[0]
+
+                st.markdown("---")
+                st.subheader(f"💼 {row['Job Title']}")
+                st.write(f"🏢 Company : {company}")
+                st.write(f"📍 Location : {row['Location']}")
+                if "Salary Estimate" in jobs.columns:
+                    st.write(f"💵 Salary : {estimate_to_inr(row['Salary Estimate'])}")
+                st.progress(percent)
+                st.write(f"⭐ {percent}% of your skills match: " + ", ".join(s.title() for s in job_skills))
+                with st.expander("📄 View Job Description"):
+                    st.write(row["Job Description"])
+
 
 # ============================================================
 # SALARY ANALYTICS
@@ -539,7 +656,7 @@ elif menu == "📈 Salary Analytics":
                     use_container_width=True)
 
     st.subheader("🏠 Remote Work Distribution")
-    remote_df = df["remote_ratio"].value_counts().reset_index()
+    remote_df = df["remote_label"].value_counts().reset_index()
     remote_df.columns = ["Remote Ratio", "Count"]
     st.plotly_chart(px.pie(remote_df, names="Remote Ratio", values="Count", hole=0.4),
                     use_container_width=True)
@@ -620,6 +737,57 @@ elif menu == "💰 Salary Prediction":
         st.write(f"**Experience:** {experience} Years")
         st.write(f"**Experience Level:** {level}")
         st.success("This prediction is based on current Data Science and Analytics salary trends in India.")
+
+    # ---------- ML model (Random Forest trained on ds_salaries.csv) ----------
+    st.markdown("---")
+    st.subheader("🤖 ML Salary Prediction (Random Forest)")
+    st.write("A Random Forest model trained on ds_salaries.csv predicts salary from your profile (in INR).")
+
+    if not SKLEARN_AVAILABLE:
+        st.warning("scikit-learn is not installed. Add 'scikit-learn' to requirements.txt to use the ML model.")
+    elif salary_df is None:
+        st.warning("ds_salaries.csv could not be loaded, so the ML model cannot be trained.")
+    else:
+        ml_model, ml_r2, ml_mae = train_salary_model(salary_df[ML_FEATURES + ["salary_in_inr"]])
+
+        a1, a2 = st.columns(2)
+        a1.metric("Model R² Score (test data)", f"{ml_r2:.2f}")
+        a2.metric("Typical Error (MAE)", f"₹ {ml_mae:,.0f}")
+
+        titles = sorted(salary_df["job_title"].unique())
+        b1, b2 = st.columns(2)
+        ml_title = b1.selectbox("💼 Job Title", titles,
+                                index=titles.index("Data Scientist") if "Data Scientist" in titles else 0,
+                                key="ml_title")
+        ml_exp = b2.selectbox("👨‍💻 Experience Level",
+                              [v for v in ["Entry", "Mid", "Senior", "Executive"]
+                               if v in set(salary_df["experience_level"])], key="ml_exp")
+
+        b3, b4 = st.columns(2)
+        ml_emp = b3.selectbox("📋 Employment Type", sorted(salary_df["employment_type"].unique()), key="ml_emp")
+        ml_size = b4.selectbox("🏢 Company Size", sorted(salary_df["company_size"].unique()), key="ml_size")
+
+        b5, b6 = st.columns(2)
+        ml_remote = b5.selectbox("🏠 Remote Work", sorted(salary_df["remote_label"].unique()), key="ml_remote")
+        ml_country = b6.selectbox("🌍 Company Country", sorted(salary_df["company_location"].unique()), key="ml_country")
+
+        ml_year = st.selectbox("📅 Year", sorted(salary_df["work_year"].unique(), reverse=True), key="ml_year")
+
+        if st.button("🤖 Predict with ML Model"):
+            row = pd.DataFrame([{
+                "job_title": ml_title, "experience_level": ml_exp, "employment_type": ml_emp,
+                "company_size": ml_size, "remote_label": ml_remote,
+                "company_location": ml_country, "work_year": ml_year,
+            }])
+            ml_salary = float(ml_model.predict(row)[0])
+
+            st.success("🎉 ML Prediction Completed")
+            d1, d2 = st.columns(2)
+            d1.metric("Annual Salary", f"₹ {ml_salary:,.0f}")
+            d2.metric("Monthly Salary", f"₹ {ml_salary / 12:,.0f}")
+            st.info(f"📊 Likely Range : ₹ {max(ml_salary - ml_mae, 0):,.0f}  -  ₹ {ml_salary + ml_mae:,.0f}")
+            st.caption("The model is trained on a global salary dataset converted to INR, "
+                       "so treat the result as an indicative estimate.")
 
 
 # ============================================================
