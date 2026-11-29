@@ -4,7 +4,13 @@ import pandas as pd
 import plotly.express as px
 import pdfplumber
 import streamlit as st
-from docx import Document  # pip install python-docx
+
+# python-docx is needed only for DOCX resumes. If it is missing, the app still runs.
+try:
+    from docx import Document
+    DOCX_AVAILABLE = True
+except ImportError:
+    DOCX_AVAILABLE = False
 
 # FIX 1: set_page_config must be the FIRST Streamlit command
 st.set_page_config(
@@ -289,6 +295,11 @@ elif menu == "📄 ATS Score":
     is_docx = uploaded_file.name.lower().endswith(".docx")
     if not (is_pdf or is_docx):
         st.error("❌ Only PDF and DOCX files are supported.")
+        st.stop()
+
+    if is_docx and not DOCX_AVAILABLE:
+        st.error("❌ DOCX support needs the 'python-docx' package. "
+                 "Add it to requirements.txt, or upload a PDF instead.")
         st.stop()
 
     st.success("✅ Resume uploaded successfully!")
