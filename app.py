@@ -740,54 +740,7 @@ elif menu == "💰 Salary Prediction":
 
     # ---------- ML model (Random Forest trained on ds_salaries.csv) ----------
     st.markdown("---")
-    st.subheader("🤖 ML Salary Prediction (Random Forest)")
-    st.write("A Random Forest model trained on ds_salaries.csv predicts salary from your profile (in INR).")
-
-    if not SKLEARN_AVAILABLE:
-        st.warning("scikit-learn is not installed. Add 'scikit-learn' to requirements.txt to use the ML model.")
-    elif salary_df is None:
-        st.warning("ds_salaries.csv could not be loaded, so the ML model cannot be trained.")
-    else:
-        ml_model, ml_r2, ml_mae = train_salary_model(salary_df[ML_FEATURES + ["salary_in_inr"]])
-
-        a1, a2 = st.columns(2)
-        a1.metric("Model R² Score (test data)", f"{ml_r2:.2f}")
-        a2.metric("Typical Error (MAE)", f"₹ {ml_mae:,.0f}")
-
-        titles = sorted(salary_df["job_title"].unique())
-        b1, b2 = st.columns(2)
-        ml_title = b1.selectbox("💼 Job Title", titles,
-                                index=titles.index("Data Scientist") if "Data Scientist" in titles else 0,
-                                key="ml_title")
-        ml_exp = b2.selectbox("👨‍💻 Experience Level",
-                              [v for v in ["Entry", "Mid", "Senior", "Executive"]
-                               if v in set(salary_df["experience_level"])], key="ml_exp")
-
-        b3, b4 = st.columns(2)
-        ml_emp = b3.selectbox("📋 Employment Type", sorted(salary_df["employment_type"].unique()), key="ml_emp")
-        ml_size = b4.selectbox("🏢 Company Size", sorted(salary_df["company_size"].unique()), key="ml_size")
-
-        b5, b6 = st.columns(2)
-        ml_remote = b5.selectbox("🏠 Remote Work", sorted(salary_df["remote_label"].unique()), key="ml_remote")
-        ml_country = b6.selectbox("🌍 Company Country", sorted(salary_df["company_location"].unique()), key="ml_country")
-
-        ml_year = st.selectbox("📅 Year", sorted(salary_df["work_year"].unique(), reverse=True), key="ml_year")
-
-        if st.button("🤖 Predict with ML Model"):
-            row = pd.DataFrame([{
-                "job_title": ml_title, "experience_level": ml_exp, "employment_type": ml_emp,
-                "company_size": ml_size, "remote_label": ml_remote,
-                "company_location": ml_country, "work_year": ml_year,
-            }])
-            ml_salary = float(ml_model.predict(row)[0])
-
-            st.success("🎉 ML Prediction Completed")
-            d1, d2 = st.columns(2)
-            d1.metric("Annual Salary", f"₹ {ml_salary:,.0f}")
-            d2.metric("Monthly Salary", f"₹ {ml_salary / 12:,.0f}")
-            st.info(f"📊 Likely Range : ₹ {max(ml_salary - ml_mae, 0):,.0f}  -  ₹ {ml_salary + ml_mae:,.0f}")
-            st.caption("The model is trained on a global salary dataset converted to INR, "
-                       "so treat the result as an indicative estimate.")
+  
 
 
 # ============================================================
