@@ -245,15 +245,6 @@ def jobs_with_inr(df):
     return df
 
 
-def top_paying_titles(df, n=10, min_count=3):
-    """Average salary per job title. Titles with very few records are ignored when possible."""
-    g = df.groupby("job_title")["salary_in_inr"].agg(["mean", "count"])
-    if (g["count"] >= min_count).any():
-        g = g[g["count"] >= min_count]
-    g = g.sort_values("mean", ascending=False).head(n).reset_index()
-    return g.rename(columns={"mean": "salary_in_inr"})
-
-
 # ============================================================
 # SALARY MODEL (Random Forest)
 # ============================================================
@@ -325,88 +316,60 @@ if menu == "🏠 Home":
 
 
 # ============================================================
-# EDA
+# EDA (simple)
 # ============================================================
 elif menu == "📊 EDA":
     need_salary_data()
-    st.title("📊 Exploratory Data Analysis (EDA)")
-    st.write("Understand the salary dataset step by step: overview, data quality, distributions and relationships.")
+    st.title("📊 Salary Data Analysis")
+    st.write("A quick look at the salary dataset: what it contains and what affects pay.")
 
     df = salary_df.copy()
 
-    # 1. Dataset overview
+    # 1. Overview and data quality
     st.subheader("1️⃣ Dataset Overview")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Rows", df.shape[0])
     c2.metric("Columns", df.shape[1])
-    c3.metric("Job Titles", df["job_title"].nunique())
-    c4.metric("Countries", df["company_location"].nunique())
+    c3.metric("Missing Values", int(df.isna().sum().sum()))
+    c4.metric("Duplicate Rows", int(df.duplicated().sum()))
     show_df(df.head())
 
-    # 2. Data quality
-    st.subheader("2️⃣ Data Quality")
-    q1, q2 = st.columns(2)
-    q1.metric("Missing Values", int(df.isna().sum().sum()))
-    q2.metric("Duplicate Rows", int(df.duplicated().sum()))
-
-    # 3. Summary statistics
-    st.subheader("3️⃣ Summary Statistics (Salary in INR)")
-    show_df(df["salary_in_inr"].describe().round(0).to_frame("Salary (₹)"))
-
-    # 4. Salary distribution and outliers
-    st.subheader("4️⃣ Salary Distribution and Outliers")
-    left, right = st.columns(2)
-    fig = px.histogram(df, x="salary_in_inr", nbins=30, title="Salary Distribution")
+    # 2. Salary distribution
+    st.subheader("2️⃣ Salary Distribution")
+    fig = px.histogram(df, x="salary_in_inr", nbins=30)
     fig.update_layout(xaxis_title="Salary (₹)", yaxis_title="Count")
-    left.plotly_chart(fig, **STRETCH)
-    fig = px.box(df, y="salary_in_inr", title="Salary Box Plot (outliers)")
-    fig.update_layout(yaxis_title="Salary (₹)")
-    right.plotly_chart(fig, **STRETCH)
+    show_chart(fig)
 
-    # 5. Categorical columns
-    st.subheader("5️⃣ Category Counts")
-    left, right = st.columns(2)
-    counts = df["experience_level"].value_counts().reset_index()
-    counts.columns = ["Experience Level", "Count"]
-    left.plotly_chart(px.bar(counts, x="Experience Level", y="Count", color="Experience Level",
-                             category_orders={"Experience Level": EXP_ORDER},
-                             title="Experience Level"), **STRETCH)
-    counts = df["remote_label"].value_counts().reset_index()
-    counts.columns = ["Work Type", "Count"]
-    right.plotly_chart(px.pie(counts, names="Work Type", values="Count",
-                              title="Work Type"), **STRETCH)
-
-    # 6. Salary vs other columns
-    st.subheader("6️⃣ Salary vs Other Columns")
+    # 3. Salary by experience level
+    st.subheader("3️⃣ Average Salary by Experience Level")
     exp_salary = df.groupby("experience_level")["salary_in_inr"].mean().reset_index()
-    fig = px.bar(exp_salary, x="experience_level", y="salary_in_inr", color="experience_level",
-                 category_orders={"experience_level": EXP_ORDER},
-                 title="Average Salary by Experience Level")
+    fig = px.bar(exp_salary, x="experience_level", y="salary_in_inr",
+                 category_orders={"experience_level": EXP_ORDER}, text_auto=".2s")
     fig.update_layout(xaxis_title="Experience Level", yaxis_title="Average Salary (₹)")
     show_chart(fig)
 
-    top_jobs = top_paying_titles(df)
-    fig = px.bar(top_jobs, x="salary_in_inr", y="job_title", orientation="h",
-                 title="Top 10 Highest Paying Job Titles")
-    fig.update_layout(xaxis_title="Average Salary (₹)", yaxis_title="Job Title",
-                      yaxis={"categoryorder": "total ascending"})
-    show_chart(fig)
+    # 4. Salary by main job role
+    st.subheader("4️⃣ Average Salary by Job Role")
+    role_salary = (df.dropna(subset=["main_role"])
+                   .groupby("main_role")["salary_in_inr"].mean().reset_index())
+    if role_salary.empty:
+        st.info("No salary records match the main job roles.")
+    else:
+        fig = px.bar(role_salary, x="salary_in_inr", y="main_role", orientation="h",
+                     text_auto=".2s")
+        fig.update_layout(xaxis_title="Average Salary (₹)", yaxis_title="Job Role",
+                          yaxis={"categoryorder": "total ascending"})
+        show_chart(fig)
 
-    # 7. Trend over time
-    st.subheader("7️⃣ Salary Trend Over Years")
-    trend = df.groupby("work_year")["salary_in_inr"].mean().reset_index()
-    trend["work_year"] = trend["work_year"].astype(str)
-    fig = px.line(trend, x="work_year", y="salary_in_inr", markers=True)
-    fig.update_layout(xaxis_title="Work Year", yaxis_title="Average Salary (₹)")
-    show_chart(fig)
-
-    # 8. Conclusion
-    st.subheader("8️⃣ Key Findings")
+    # 5. Key findings
+    st.subheader("5️⃣ Key Findings")
     best_exp = exp_salary.sort_values("salary_in_inr", ascending=False).iloc[0]
-    st.write(f"- Average salary is ₹{df['salary_in_inr'].mean():,.0f} "
-             f"and median is ₹{df['salary_in_inr'].median():,.0f}.")
+    st.write(f"- Average salary is ₹{df['salary_in_inr'].mean():,.0f}; "
+             f"the median is ₹{df['salary_in_inr'].median():,.0f}.")
     st.write(f"- **{best_exp['experience_level']}** level earns the most on average.")
-    st.write(f"- Top paying role: **{top_jobs.iloc[0]['job_title']}**.")
+    if not role_salary.empty:
+        best_role = role_salary.sort_values("salary_in_inr", ascending=False).iloc[0]
+        st.write(f"- Highest paying role: **{best_role['main_role']}**.")
 
 
 # ============================================================
@@ -704,3 +667,4 @@ elif menu == "ℹ️ About":
         - The salary dataset is global; the exchange rate is fixed at the value set in the code.
         """
     )
+
