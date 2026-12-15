@@ -337,184 +337,84 @@ if menu == "🏠 Home":
 # ============================================================
 elif menu == "📊 EDA":
     need_salary_data()
-    st.title("📊 Exploratory Data Analysis Dashboard")
-    st.write("Check data quality, then explore salary trends, job roles and experience levels.")
+    st.title("📊 Exploratory Data Analysis (EDA)")
+    st.write("Understand the salary dataset step by step: overview, data quality, distributions and relationships.")
 
     df = salary_df.copy()
 
-    # KPIs
-    st.markdown("---")
+    # 1. Dataset overview
+    st.subheader("1️⃣ Dataset Overview")
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("📄 Total Records", len(df))
-    c2.metric("💼 Job Titles", df["job_title"].nunique())
-    c3.metric("🌍 Company Countries", df["company_location"].nunique())
-    c4.metric("🧑‍💻 Employee Countries", df["employee_residence"].nunique())
+    c1.metric("Rows", df.shape[0])
+    c2.metric("Columns", df.shape[1])
+    c3.metric("Job Titles", df["job_title"].nunique())
+    c4.metric("Countries", df["company_location"].nunique())
+    show_df(df.head())
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("💰 Average Salary", f"₹{int(df['salary_in_inr'].mean()):,}")
-    c2.metric("📊 Median Salary", f"₹{int(df['salary_in_inr'].median()):,}")
-    c3.metric("🚀 Highest Salary", f"₹{int(df['salary_in_inr'].max()):,}")
-    c4.metric("📉 Lowest Salary", f"₹{int(df['salary_in_inr'].min()):,}")
-    st.markdown("---")
-
-    # Data quality
-    st.subheader("🧹 Data Quality Check")
-    q1, q2, q3 = st.columns(3)
+    # 2. Data quality
+    st.subheader("2️⃣ Data Quality")
+    q1, q2 = st.columns(2)
     q1.metric("Missing Values", int(df.isna().sum().sum()))
     q2.metric("Duplicate Rows", int(df.duplicated().sum()))
-    q3.metric("Columns", df.shape[1])
-    with st.expander("📋 Column types and missing values"):
-        quality = pd.DataFrame({
-            "Data Type": df.dtypes.astype(str),
-            "Missing": df.isna().sum(),
-            "Unique Values": df.nunique(),
-        })
-        show_df(quality)
-    with st.expander("📈 Salary outliers (IQR method)"):
-        q1_, q3_ = df["salary_in_inr"].quantile([0.25, 0.75])
-        iqr = q3_ - q1_
-        outliers = df[(df["salary_in_inr"] > q3_ + 1.5 * iqr) | (df["salary_in_inr"] < q1_ - 1.5 * iqr)]
-        st.write(f"{len(outliers)} outlier records found "
-                 f"(salary outside ₹{max(q1_ - 1.5 * iqr, 0):,.0f} to ₹{q3_ + 1.5 * iqr:,.0f}).")
-        fig = px.box(df, x="salary_in_inr", title="Salary Box Plot")
-        fig.update_layout(xaxis_title="Salary (₹)")
-        show_chart(fig)
-    st.markdown("---")
 
-    # Filters
-    st.subheader("🎛️ Dataset Filters")
-    col1, col2, col3 = st.columns(3)
-    experience = col1.selectbox("Experience Level", ["All"] + sorted(df["experience_level"].unique()))
-    employment = col2.selectbox("Employment Type", ["All"] + sorted(df["employment_type"].unique()))
-    company_size = col3.selectbox("Company Size", ["All"] + sorted(df["company_size"].unique()))
+    # 3. Summary statistics
+    st.subheader("3️⃣ Summary Statistics (Salary in INR)")
+    show_df(df["salary_in_inr"].describe().round(0).to_frame("Salary (₹)"))
 
-    col4, col5, col6 = st.columns(3)
-    remote = col4.selectbox("Remote Ratio", ["All"] + sorted(df["remote_label"].unique()))
-    work_year = col5.selectbox("Work Year", ["All"] + sorted(df["work_year"].astype(str).unique()))
-    country = col6.selectbox("Country", ["All"] + sorted(df["company_location"].unique()))
+    # 4. Salary distribution and outliers
+    st.subheader("4️⃣ Salary Distribution and Outliers")
+    left, right = st.columns(2)
+    fig = px.histogram(df, x="salary_in_inr", nbins=30, title="Salary Distribution")
+    fig.update_layout(xaxis_title="Salary (₹)", yaxis_title="Count")
+    left.plotly_chart(fig, **STRETCH)
+    fig = px.box(df, y="salary_in_inr", title="Salary Box Plot (outliers)")
+    fig.update_layout(yaxis_title="Salary (₹)")
+    right.plotly_chart(fig, **STRETCH)
 
-    filtered_df = df.copy()
-    if experience != "All":
-        filtered_df = filtered_df[filtered_df["experience_level"] == experience]
-    if employment != "All":
-        filtered_df = filtered_df[filtered_df["employment_type"] == employment]
-    if company_size != "All":
-        filtered_df = filtered_df[filtered_df["company_size"] == company_size]
-    if remote != "All":
-        filtered_df = filtered_df[filtered_df["remote_label"] == remote]
-    if work_year != "All":
-        filtered_df = filtered_df[filtered_df["work_year"].astype(str) == work_year]
-    if country != "All":
-        filtered_df = filtered_df[filtered_df["company_location"] == country]
+    # 5. Categorical columns
+    st.subheader("5️⃣ Category Counts")
+    left, right = st.columns(2)
+    counts = df["experience_level"].value_counts().reset_index()
+    counts.columns = ["Experience Level", "Count"]
+    left.plotly_chart(px.bar(counts, x="Experience Level", y="Count", color="Experience Level",
+                             category_orders={"Experience Level": EXP_ORDER},
+                             title="Experience Level"), **STRETCH)
+    counts = df["remote_label"].value_counts().reset_index()
+    counts.columns = ["Work Type", "Count"]
+    right.plotly_chart(px.pie(counts, names="Work Type", values="Count",
+                              title="Work Type"), **STRETCH)
 
-    search = st.text_input("🔍 Search Job Title")
-    if search:
-        filtered_df = filtered_df[
-            filtered_df["job_title"].str.contains(search, case=False, na=False)
-        ]
-
-    st.success(f"Showing {len(filtered_df)} records")
-
-    if filtered_df.empty:
-        st.warning("No records match the selected filters.")
-        st.stop()
-
-    st.subheader("📋 Dataset Preview")
-    show_df(filtered_df)
-
-    st.download_button(
-        "⬇ Download Filtered Dataset",
-        filtered_df.to_csv(index=False).encode("utf-8"),
-        file_name="filtered_salary_dataset.csv",
-        mime="text/csv",
-    )
-    st.markdown("---")
-
-    # Salary distribution
-    st.subheader("📊 Salary Distribution (INR)")
-    fig = px.histogram(filtered_df, x="salary_in_inr", nbins=30, title="Salary Distribution",
-                       color_discrete_sequence=["#4F46E5"])
-    fig.update_layout(xaxis_title="Salary (₹)", yaxis_title="Number of Employees")
-    show_chart(fig)
-    st.info(f"Average Salary: ₹{filtered_df['salary_in_inr'].mean():,.0f}")
-
-    # Salary by experience
-    st.subheader("📈 Average Salary by Experience Level")
-    exp_salary = filtered_df.groupby("experience_level")["salary_in_inr"].mean().reset_index()
+    # 6. Salary vs other columns
+    st.subheader("6️⃣ Salary vs Other Columns")
+    exp_salary = df.groupby("experience_level")["salary_in_inr"].mean().reset_index()
     fig = px.bar(exp_salary, x="experience_level", y="salary_in_inr", color="experience_level",
-                 category_orders={"experience_level": EXP_ORDER}, title="Salary by Experience Level")
+                 category_orders={"experience_level": EXP_ORDER},
+                 title="Average Salary by Experience Level")
     fig.update_layout(xaxis_title="Experience Level", yaxis_title="Average Salary (₹)")
     show_chart(fig)
 
-    # Top 10 jobs
-    st.subheader("💼 Top 10 Highest Paying Job Roles")
-    st.caption("Job titles with fewer than 3 records are ignored when enough data is available.")
-    top_jobs = top_paying_titles(filtered_df)
+    top_jobs = top_paying_titles(df)
     fig = px.bar(top_jobs, x="salary_in_inr", y="job_title", orientation="h",
-                 color="salary_in_inr", title="Top 10 Highest Paying Jobs")
-    fig.update_layout(xaxis_title="Average Salary (₹)", yaxis_title="Job Role",
+                 title="Top 10 Highest Paying Job Titles")
+    fig.update_layout(xaxis_title="Average Salary (₹)", yaxis_title="Job Title",
                       yaxis={"categoryorder": "total ascending"})
     show_chart(fig)
 
-    # Top countries
-    st.subheader("🌍 Top Countries by Average Salary")
-    country_salary = (filtered_df.groupby("company_location")["salary_in_inr"].mean()
-                      .sort_values(ascending=False).head(10).reset_index())
-    fig = px.bar(country_salary, x="company_location", y="salary_in_inr",
-                 color="salary_in_inr", title="Average Salary by Country")
-    fig.update_layout(xaxis_title="Country", yaxis_title="Average Salary (₹)")
-    show_chart(fig)
-
-    # Remote work
-    st.subheader("🏠 Remote Work Distribution")
-    remote_df = filtered_df["remote_label"].value_counts().reset_index()
-    remote_df.columns = ["Remote Ratio", "Count"]
-    show_chart(px.pie(remote_df, names="Remote Ratio", values="Count", title="Remote Work Ratio"))
-
-    # Company size
-    st.subheader("🏢 Company Size Distribution")
-    company_df = filtered_df["company_size"].value_counts().reset_index()
-    company_df.columns = ["Company Size", "Count"]
-    show_chart(px.bar(company_df, x="Company Size", y="Count", color="Company Size",
-                      category_orders={"Company Size": SIZE_ORDER}, title="Company Size"))
-
-    # Employment type
-    st.subheader("💼 Employment Type Distribution")
-    employment_df = filtered_df["employment_type"].value_counts().reset_index()
-    employment_df.columns = ["Employment Type", "Count"]
-    show_chart(px.pie(employment_df, names="Employment Type", values="Count",
-                      title="Employment Type Distribution"))
-
-    # Trend
-    st.subheader("📅 Salary Trend")
-    trend = filtered_df.groupby("work_year")["salary_in_inr"].mean().reset_index()
+    # 7. Trend over time
+    st.subheader("7️⃣ Salary Trend Over Years")
+    trend = df.groupby("work_year")["salary_in_inr"].mean().reset_index()
     trend["work_year"] = trend["work_year"].astype(str)
-    fig = px.line(trend, x="work_year", y="salary_in_inr", markers=True,
-                  title="Average Salary Trend")
+    fig = px.line(trend, x="work_year", y="salary_in_inr", markers=True)
     fig.update_layout(xaxis_title="Work Year", yaxis_title="Average Salary (₹)")
     show_chart(fig)
 
-    # Other datasets used in the project
-    st.markdown("---")
-    st.subheader("🗂️ Other Datasets")
-
-    if resume_df is not None:
-        st.write("**Resume Dataset (resume_data.csv)**")
-        show_df(resume_df.head())
-        skills_counts = resume_skill_counts()
-        if skills_counts is not None:
-            fig = px.bar(skills_counts, x="Resumes", y="Skill", orientation="h",
-                         title="Most Common Skills in Resume Dataset")
-            fig.update_layout(yaxis={"categoryorder": "total ascending"})
-            show_chart(fig)
-
-    if jobs_df is not None:
-        st.write("**Job Listings Dataset (DataAnalyst.csv.zip)** (salary converted to INR)")
-        show_df(jobs_with_inr(jobs_df).head())
-
-    if people_df is not None:
-        st.write("**People Dataset (01_people.csv)**")
-        show_df(people_df.head())
+    # 8. Conclusion
+    st.subheader("8️⃣ Key Findings")
+    best_exp = exp_salary.sort_values("salary_in_inr", ascending=False).iloc[0]
+    st.write(f"- Average salary is ₹{df['salary_in_inr'].mean():,.0f} "
+             f"and median is ₹{df['salary_in_inr'].median():,.0f}.")
+    st.write(f"- **{best_exp['experience_level']}** level earns the most on average.")
+    st.write(f"- Top paying role: **{top_jobs.iloc[0]['job_title']}**.")
 
 
 # ============================================================
