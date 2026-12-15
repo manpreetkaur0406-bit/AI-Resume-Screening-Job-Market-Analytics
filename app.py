@@ -224,10 +224,8 @@ def top_paying_titles(df, n=10, min_count=3):
 # ============================================================
 # SALARY MODEL (Random Forest)
 # ============================================================
-ML_FEATURES = ["job_title", "experience_level", "employment_type",
-               "company_size", "remote_label", "company_location", "work_year"]
-ML_CATEGORICAL = ["job_title", "experience_level", "employment_type",
-                  "company_size", "remote_label", "company_location"]
+ML_FEATURES = ["job_title", "experience_level", "company_size", "remote_label"]
+ML_CATEGORICAL = ML_FEATURES  # all four are text columns
 
 if SKLEARN_AVAILABLE:
     @st.cache_resource(show_spinner="Training Random Forest model...")
@@ -588,141 +586,47 @@ elif menu == "💼 Job Recommendation":
 
 
 # ============================================================
-# SALARY PREDICTION (INR)
+# SALARY PREDICTION (INR) - simple
 # ============================================================
 elif menu == "💰 Salary Prediction":
-    st.title("💰 AI Salary Prediction")
-    st.write("Estimate your expected annual salary in INR using a quick estimator or a trained ML model.")
+    st.title("💰 Salary Prediction")
+    st.write("Estimate the yearly salary for a job using a Random Forest model trained on real salary data.")
     st.markdown("---")
 
-    tab_quick, tab_ml = st.tabs(["🇮🇳 Quick Estimate (India)", "🤖 ML Model (Random Forest)"])
+    need_salary_data()
+    if not SKLEARN_AVAILABLE:
+        st.warning("This page needs the 'scikit-learn' package. Add it to requirements.txt.")
+        st.stop()
 
-    # ---------- Quick rule-based estimate ----------
-    with tab_quick:
-        st.caption("Illustrative estimate based on typical entry salaries and experience multipliers. "
-                   "It is not trained on data; use the ML Model tab for a data-driven prediction.")
+    model, r2, mae = train_salary_model(salary_df[ML_FEATURES + ["salary_in_inr"]])
 
-        BASE_SALARY = {
-            "Data Analyst": 500000,
-            "Business Analyst": 600000,
-            "BI Analyst": 650000,
-            "Data Scientist": 800000,
-            "Machine Learning Engineer": 900000,
-            "AI Engineer": 1000000,
-            "Data Engineer": 850000,
-            "NLP Engineer": 950000,
-            "Computer Vision Engineer": 950000,
-            "Python Developer": 550000,
-        }
+    c1, c2 = st.columns(2)
+    job_title = c1.selectbox("💼 Job Title", sorted(salary_df["job_title"].unique()))
+    experience = c2.selectbox(
+        "👨‍💻 Experience Level",
+        [e for e in EXP_ORDER if e in set(salary_df["experience_level"])])
 
-        job_role = st.selectbox("💼 Select Job Role", list(BASE_SALARY.keys()))
-        experience = st.slider("👨‍💻 Years of Experience", 0, 20, 0)
-        st.markdown("---")
+    c3, c4 = st.columns(2)
+    company_size = c3.selectbox(
+        "🏢 Company Size",
+        [s for s in SIZE_ORDER if s in set(salary_df["company_size"])])
+    work_type = c4.selectbox("🏠 Work Type", sorted(salary_df["remote_label"].unique()))
 
-        if st.button("💰 Predict Salary"):
-            salary = BASE_SALARY[job_role]
+    if st.button("💰 Predict Salary"):
+        input_df = pd.DataFrame([{
+            "job_title": job_title,
+            "experience_level": experience,
+            "company_size": company_size,
+            "remote_label": work_type,
+        }])
+        pred = float(model.predict(input_df)[0])
 
-            if experience == 0:
-                multiplier, level = 1.0, "Fresher"
-            elif experience <= 2:
-                multiplier, level = 1.2, "Junior"
-            elif experience <= 5:
-                multiplier, level = 1.6, "Mid-Level"
-            elif experience <= 8:
-                multiplier, level = 2.2, "Senior"
-            elif experience <= 12:
-                multiplier, level = 2.9, "Expert"
-            else:
-                multiplier, level = 3.6, "Lead / Principal"
-
-            salary = int(salary * multiplier)
-            monthly_salary = int(salary / 12)
-            lower, upper = int(salary * 0.90), int(salary * 1.10)
-
-            st.success("🎉 Salary Prediction Completed")
-            c1, c2 = st.columns(2)
-            c1.metric("Annual Salary", f"₹ {salary:,}")
-            c2.metric("Monthly Salary", f"₹ {monthly_salary:,}")
-            st.info(f"📊 Estimated Salary Range : ₹ {lower:,}  -  ₹ {upper:,}")
-
-            st.markdown("---")
-            st.subheader("📋 Prediction Summary")
-            st.write(f"**Job Role:** {job_role}")
-            st.write(f"**Experience:** {experience} Years")
-            st.write(f"**Experience Level:** {level}")
-
-    # ---------- ML model (Random Forest trained on ds_salaries.csv) ----------
-    with tab_ml:
-        if salary_df is None:
-            st.error("❌ ds_salaries.csv could not be loaded.")
-        elif not SKLEARN_AVAILABLE:
-            st.warning("The ML model needs the 'scikit-learn' package. "
-                       "Add it to requirements.txt to enable this tab.")
-        else:
-            model, r2, mae = train_salary_model(salary_df[ML_FEATURES + ["salary_in_inr"]])
-
-            st.caption("Random Forest trained on ds_salaries.csv (global data, USD converted to INR).")
-            m1, m2 = st.columns(2)
-            m1.metric("Model R² Score", f"{r2:.2f}")
-            m2.metric("Mean Absolute Error", f"₹ {mae:,.0f}")
-            st.markdown("---")
-
-            c1, c2, c3 = st.columns(3)
-            ml_title = c1.selectbox("💼 Job Title", sorted(salary_df["job_title"].unique()))
-            ml_exp = c2.selectbox(
-                "👨‍💻 Experience Level",
-                [e for e in EXP_ORDER if e in set(salary_df["experience_level"])])
-            ml_emp = c3.selectbox("📋 Employment Type", sorted(salary_df["employment_type"].unique()))
-
-            c4, c5, c6 = st.columns(3)
-            ml_size = c4.selectbox(
-                "🏢 Company Size",
-                [s for s in SIZE_ORDER if s in set(salary_df["company_size"])])
-            ml_remote = c5.selectbox("🏠 Work Type", sorted(salary_df["remote_label"].unique()))
-            ml_country = c6.selectbox("🌍 Company Location", sorted(salary_df["company_location"].unique()))
-
-            years = sorted(salary_df["work_year"].unique())
-            ml_year = st.selectbox("📅 Work Year", years, index=len(years) - 1)
-
-            if st.button("🤖 Predict Salary with ML"):
-                input_df = pd.DataFrame([{
-                    "job_title": ml_title,
-                    "experience_level": ml_exp,
-                    "employment_type": ml_emp,
-                    "company_size": ml_size,
-                    "remote_label": ml_remote,
-                    "company_location": ml_country,
-                    "work_year": ml_year,
-                }])
-                pred = float(model.predict(input_df)[0])
-                lower, upper = max(pred - mae, 0), pred + mae
-
-                st.success("🎉 ML Salary Prediction Completed")
-                p1, p2 = st.columns(2)
-                p1.metric("Annual Salary", f"₹ {int(pred):,}")
-                p2.metric("Monthly Salary", f"₹ {int(pred / 12):,}")
-                st.info(f"📊 Estimated Salary Range : ₹ {int(lower):,}  -  ₹ {int(upper):,}")
-                st.caption("The range is the prediction ± the model's mean absolute error. "
-                           "The dataset is global, so values may differ from Indian market salaries.")
-
-            # What the model learned
-            st.markdown("---")
-            st.subheader("📊 What Affects Salary the Most?")
-            rf = model.named_steps["rf"]
-            names = model.named_steps["prep"].get_feature_names_out()
-            importance = {}
-            for name, imp in zip(names, rf.feature_importances_):
-                base = name.split("__", 1)[1]
-                key = next((c for c in ML_CATEGORICAL if base.startswith(c + "_")), base)
-                importance[key] = importance.get(key, 0) + imp
-            imp_df = pd.DataFrame({
-                "Feature": [k.replace("_", " ").title() for k in importance],
-                "Importance": list(importance.values()),
-            }).sort_values("Importance", ascending=False)
-            fig = px.bar(imp_df, x="Importance", y="Feature", orientation="h",
-                         title="Feature Importance (Random Forest)")
-            fig.update_layout(yaxis={"categoryorder": "total ascending"})
-            show_chart(fig)
+        st.success("🎉 Prediction completed")
+        m1, m2 = st.columns(2)
+        m1.metric("Yearly Salary", f"₹ {int(pred):,}")
+        m2.metric("Monthly Salary", f"₹ {int(pred / 12):,}")
+        st.info(f"📊 Likely range: ₹ {int(max(pred - mae, 0)):,}  -  ₹ {int(pred + mae):,}")
+        st.caption("Based on global salary data (USD converted to INR), so Indian market salaries may differ.")
 
 
 # ============================================================
@@ -757,6 +661,5 @@ elif menu == "ℹ️ About":
         **Limitations**
         - ATS scoring is keyword-based (70% skill match + 30% resume quality), not a real ATS.
         - The salary dataset is global; the exchange rate is fixed at the value set in the code.
-        - The quick salary estimate uses assumed base salaries and is only illustrative.
         """
     )
