@@ -245,6 +245,29 @@ def jobs_with_inr(df):
     return df
 
 
+def top_paying_titles(df, n=10, min_count=3):
+    """Average salary per job title. Titles with very few records are ignored when possible."""
+    g = df.groupby("job_title")["salary_in_inr"].agg(["mean", "count"])
+    if (g["count"] >= min_count).any():
+        g = g[g["count"] >= min_count]
+    g = g.sort_values("mean", ascending=False).head(n).reset_index()
+    return g.rename(columns={"mean": "salary_in_inr"})
+
+
+@st.cache_data
+def job_skill_demand():
+    """Number of job listings that mention each skill (from DataAnalyst.csv.zip)."""
+    if jobs_df is None or "Job Description" not in jobs_df.columns:
+        return None
+    desc = jobs_df["Job Description"].astype(str).str.lower()
+    rows = [
+        {"Skill": pretty(s), "Job Listings": int(desc.str.contains(skill_regex(s), regex=True).sum())}
+        for s in SKILL_DATABASE
+    ]
+    out = pd.DataFrame(rows).sort_values("Job Listings", ascending=False)
+    return out[out["Job Listings"] > 0].head(15)
+
+
 # ============================================================
 # SALARY MODEL (Random Forest)
 # ============================================================
@@ -282,6 +305,7 @@ MENU_ITEMS = [
     "📊 EDA",
     "📄 ATS Score",
     "💼 Job Recommendation",
+    "📈 Salary Analytics",
     "💰 Salary Prediction",
     "ℹ️ About",
 ]
@@ -582,6 +606,109 @@ elif menu == "💼 Job Recommendation":
 
 
 # ============================================================
+# SALARY ANALYTICS
+# ============================================================
+elif menu == "📈 Salary Analytics":
+    need_salary_data()
+    st.title("📈 Salary Analytics Dashboard")
+    st.write("Business insights from the Data Science job market: what pays more, and which skills are in demand.")
+
+    df = salary_df.copy()
+    st.markdown("---")
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("💰 Average Salary", f"₹ {df['salary_in_inr'].mean():,.0f}")
+    c2.metric("📈 Highest Salary", f"₹ {df['salary_in_inr'].max():,.0f}")
+    c3.metric("📉 Lowest Salary", f"₹ {df['salary_in_inr'].min():,.0f}")
+    c4.metric("🌍 Countries", df["company_location"].nunique())
+    st.markdown("---")
+
+    st.subheader("💼 Average Salary by Experience Level")
+    avg_salary = df.groupby("experience_level")["salary_in_inr"].mean().reset_index()
+    fig = px.bar(avg_salary, x="experience_level", y="salary_in_inr", color="salary_in_inr",
+                 category_orders={"experience_level": EXP_ORDER},
+                 text_auto=".2s", title="Average Salary by Experience Level")
+    fig.update_layout(xaxis_title="Experience Level", yaxis_title="Average Salary (₹)")
+    show_chart(fig)
+
+    st.subheader("🏆 Top 10 Highest Paying Job Titles")
+    st.caption("Job titles with fewer than 3 records are ignored when enough data is available.")
+    top_jobs = top_paying_titles(df)
+    fig = px.bar(top_jobs, x="salary_in_inr", y="job_title", orientation="h",
+                 color="salary_in_inr", text_auto=".2s")
+    fig.update_layout(xaxis_title="Average Salary (₹)", yaxis_title="Job Title",
+                      yaxis={"categoryorder": "total ascending"})
+    show_chart(fig)
+
+    st.subheader("📅 Average Salary by Experience Level and Year")
+    heat = df.groupby(["experience_level", "work_year"])["salary_in_inr"].mean().reset_index()
+    heat["work_year"] = heat["work_year"].astype(str)
+    fig = px.density_heatmap(heat, x="work_year", y="experience_level", z="salary_in_inr",
+                             histfunc="avg", category_orders={"experience_level": EXP_ORDER},
+                             color_continuous_scale="Blues", text_auto=".2s")
+    fig.update_layout(xaxis_title="Work Year", yaxis_title="Experience Level")
+    show_chart(fig)
+
+    st.subheader("🏠 Average Salary by Work Type")
+    remote_salary = df.groupby("remote_label")["salary_in_inr"].mean().reset_index()
+    fig = px.bar(remote_salary, x="remote_label", y="salary_in_inr", color="salary_in_inr",
+                 text_auto=".2s")
+    fig.update_layout(xaxis_title="Work Type", yaxis_title="Average Salary (₹)")
+    show_chart(fig)
+
+    st.subheader("💵 Average Salary by Company Size")
+    company_salary = df.groupby("company_size")["salary_in_inr"].mean().reset_index()
+    fig = px.bar(company_salary, x="company_size", y="salary_in_inr", color="salary_in_inr",
+                 category_orders={"company_size": SIZE_ORDER}, text_auto=".2s")
+    fig.update_layout(xaxis_title="Company Size", yaxis_title="Average Salary (₹)")
+    show_chart(fig)
+
+    st.subheader("🌍 Top Hiring Countries")
+    countries = df["company_location"].value_counts().head(10).reset_index()
+    countries.columns = ["Country", "Jobs"]
+    show_chart(px.bar(countries, x="Country", y="Jobs", color="Jobs", text_auto=True))
+
+    st.subheader("🏢 Company Size Distribution")
+    company_df = df["company_size"].value_counts().reset_index()
+    company_df.columns = ["Company Size", "Count"]
+    show_chart(px.pie(company_df, names="Company Size", values="Count", hole=0.4))
+
+    st.subheader("📋 Employment Type")
+    employment_df = df["employment_type"].value_counts().reset_index()
+    employment_df.columns = ["Employment Type", "Count"]
+    show_chart(px.bar(employment_df, x="Employment Type", y="Count", color="Count",
+                      text_auto=True))
+
+    # Skill demand from real job listings
+    st.markdown("---")
+    st.subheader("🛠️ Most In-Demand Skills in Job Listings")
+    demand = job_skill_demand()
+    if demand is None or demand.empty:
+        st.warning("Job listings dataset (DataAnalyst.csv.zip) is not available, "
+                   "so skill demand cannot be shown.")
+    else:
+        fig = px.bar(demand, x="Job Listings", y="Skill", orientation="h",
+                     color="Job Listings", text_auto=True,
+                     title="Number of Job Listings Mentioning Each Skill")
+        fig.update_layout(yaxis={"categoryorder": "total ascending"})
+        show_chart(fig)
+        st.info(f"Most requested skill: **{demand.iloc[0]['Skill']}** "
+                f"({int(demand.iloc[0]['Job Listings']):,} listings).")
+
+    # Key insights
+    st.markdown("---")
+    st.subheader("🔑 Key Insights")
+    best_exp = avg_salary.sort_values("salary_in_inr", ascending=False).iloc[0]
+    best_remote = remote_salary.sort_values("salary_in_inr", ascending=False).iloc[0]
+    st.write(f"- **{best_exp['experience_level']}** level has the highest average salary "
+             f"(₹{best_exp['salary_in_inr']:,.0f}).")
+    st.write(f"- **{best_remote['remote_label']}** roles pay the most on average "
+             f"(₹{best_remote['salary_in_inr']:,.0f}).")
+    st.write(f"- The top-paying job title is **{top_jobs.iloc[0]['job_title']}** "
+             f"(₹{top_jobs.iloc[0]['salary_in_inr']:,.0f} on average).")
+
+
+# ============================================================
 # SALARY PREDICTION (INR) - simple
 # ============================================================
 elif menu == "💰 Salary Prediction":
@@ -648,6 +775,7 @@ elif menu == "ℹ️ About":
         - Recommend the most suitable job role for your resume
         - Match your skills with real job listings
         - Explore salary data (EDA)
+        - Analyze salary trends and skill demand
         - Predict salaries with a Random Forest model
 
         **Datasets Used**
@@ -667,4 +795,3 @@ elif menu == "ℹ️ About":
         - The salary dataset is global; the exchange rate is fixed at the value set in the code.
         """
     )
-
