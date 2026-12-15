@@ -92,6 +92,39 @@ if salary_df is not None:
 
 
 # ============================================================
+# MAIN JOB ROLES (same roles used in ATS and Job Recommendation)
+# ============================================================
+def to_main_role(title):
+    """Map a raw job title from ds_salaries.csv to one of the 10 main roles (or None)."""
+    t = str(title).lower()
+    if "nlp" in t or "natural language" in t:
+        return "NLP Engineer"
+    if "computer vision" in t:
+        return "Computer Vision Engineer"
+    if re.search(r"\bbi\b", t) or "business intelligence" in t:
+        return "BI Analyst"
+    if "business" in t and "analyst" in t:
+        return "Business Analyst"
+    if "machine learning" in t:
+        return "Machine Learning Engineer"
+    if re.search(r"\bai\b", t) or "artificial intelligence" in t:
+        return "AI Engineer"
+    if "data engineer" in t:
+        return "Data Engineer"
+    if "data scientist" in t:
+        return "Data Scientist"
+    if "data analyst" in t:
+        return "Data Analyst"
+    if "python" in t:
+        return "Python Developer"
+    return None
+
+
+if salary_df is not None:
+    salary_df["main_role"] = salary_df["job_title"].apply(to_main_role)
+
+
+# ============================================================
 # SKILL DATA
 # ============================================================
 ROLE_SKILLS = {
@@ -224,7 +257,7 @@ def top_paying_titles(df, n=10, min_count=3):
 # ============================================================
 # SALARY MODEL (Random Forest)
 # ============================================================
-ML_FEATURES = ["job_title", "experience_level", "company_size", "remote_label"]
+ML_FEATURES = ["main_role", "experience_level", "company_size", "remote_label"]
 ML_CATEGORICAL = ML_FEATURES  # all four are text columns
 
 if SKLEARN_AVAILABLE:
@@ -598,23 +631,31 @@ elif menu == "💰 Salary Prediction":
         st.warning("This page needs the 'scikit-learn' package. Add it to requirements.txt.")
         st.stop()
 
-    model, r2, mae = train_salary_model(salary_df[ML_FEATURES + ["salary_in_inr"]])
+    # Only the main job roles (rows whose title maps to one of the 10 roles)
+    role_df = salary_df[salary_df["main_role"].notna()]
+    if role_df.empty:
+        st.error("No salary records match the main job roles.")
+        st.stop()
+
+    model, r2, mae = train_salary_model(role_df[ML_FEATURES + ["salary_in_inr"]])
+
+    available_roles = [r for r in ROLE_SKILLS if r in set(role_df["main_role"])]
 
     c1, c2 = st.columns(2)
-    job_title = c1.selectbox("💼 Job Title", sorted(salary_df["job_title"].unique()))
+    job_title = c1.selectbox("💼 Job Role", available_roles)
     experience = c2.selectbox(
         "👨‍💻 Experience Level",
-        [e for e in EXP_ORDER if e in set(salary_df["experience_level"])])
+        [e for e in EXP_ORDER if e in set(role_df["experience_level"])])
 
     c3, c4 = st.columns(2)
     company_size = c3.selectbox(
         "🏢 Company Size",
-        [s for s in SIZE_ORDER if s in set(salary_df["company_size"])])
-    work_type = c4.selectbox("🏠 Work Type", sorted(salary_df["remote_label"].unique()))
+        [s for s in SIZE_ORDER if s in set(role_df["company_size"])])
+    work_type = c4.selectbox("🏠 Work Type", sorted(role_df["remote_label"].unique()))
 
     if st.button("💰 Predict Salary"):
         input_df = pd.DataFrame([{
-            "job_title": job_title,
+            "main_role": job_title,
             "experience_level": experience,
             "company_size": company_size,
             "remote_label": work_type,
