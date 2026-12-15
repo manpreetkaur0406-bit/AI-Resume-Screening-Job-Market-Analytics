@@ -669,16 +669,7 @@ elif menu == "💰 Salary Prediction":
         low, high = low_usd * scale, high_usd * scale
 
         st.success("🎉 Prediction completed")
-        m1, m2 = st.columns(2)
-        m1.metric("Yearly Salary", f"₹ {int(pred):,}")
-        m2.metric("Monthly Salary", f"₹ {int(pred / 12):,}")
-        st.info(f"📊 Likely range: ₹ {int(low):,}  -  ₹ {int(high):,}")
-        st.caption(f"Prediction uses the latest year in the data ({latest_year}). "
-                   f"Extreme salaries are capped to avoid inflated results. Model R² on test data: {r2:.2f}.")
-        if market.startswith("India"):
-            st.caption(f"India adjustment: global salaries × {india_factor:.2f} ({factor_note}).")
-        else:
-            st.caption("Global figures (mostly US/Europe pay) are much higher than typical Indian salaries.")
+        
 
 
 # ============================================================
