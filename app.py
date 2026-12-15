@@ -1,5 +1,4 @@
 import re
-from collections import Counter
 
 import pandas as pd
 import plotly.express as px
@@ -67,10 +66,8 @@ def safe_load(path, compression=None):
         return None
 
 
-resume_df = safe_load("resume_data.csv")
 salary_df = safe_load("ds_salaries.csv")
 jobs_df = safe_load("DataAnalyst.csv.zip", compression="zip")
-people_df = safe_load("01_people.csv")
 
 EXP_ORDER = ["Entry", "Mid", "Senior", "Executive"]
 SIZE_ORDER = ["Small", "Medium", "Large"]
@@ -119,7 +116,7 @@ SKILL_DATABASE = [
     "computer vision", "matplotlib", "plotly", "data visualization", "etl",
 ]
 
-# Include every role skill so role-wise ATS scoring can detect all of them
+# Include every role skill so role-wise scoring can detect all of them
 SKILL_DATABASE = sorted(set(SKILL_DATABASE) | {s for skills in ROLE_SKILLS.values() for s in skills})
 
 # Other ways people write the same skill on a resume
@@ -183,6 +180,21 @@ def resume_quality_checks(text):
     }
 
 
+def rank_roles(candidate_skills):
+    """Match the resume skills against every role and sort from best to worst."""
+    rows = []
+    for role, required in ROLE_SKILLS.items():
+        matched = [s for s in required if s in candidate_skills]
+        missing = [s for s in required if s not in candidate_skills]
+        rows.append({
+            "Role": role,
+            "Match": len(matched) / len(required) * 100,
+            "Matched Skills": matched,
+            "Missing Skills": missing,
+        })
+    return pd.DataFrame(rows).sort_values("Match", ascending=False).reset_index(drop=True)
+
+
 def estimate_to_inr(text):
     """Convert strings like '$37K-$66K (Glassdoor est.)' to INR (lakh per year)."""
     nums = re.findall(r"\$\s*(\d+(?:\.\d+)?)\s*K", str(text), flags=re.I)
@@ -207,56 +219,6 @@ def top_paying_titles(df, n=10, min_count=3):
         g = g[g["count"] >= min_count]
     g = g.sort_values("mean", ascending=False).head(n).reset_index()
     return g.rename(columns={"mean": "salary_in_inr"})
-
-
-@st.cache_data
-def job_skill_demand():
-    """Number of job listings that mention each skill (from DataAnalyst.csv.zip)."""
-    if jobs_df is None or "Job Description" not in jobs_df.columns:
-        return None
-    desc = jobs_df["Job Description"].astype(str).str.lower()
-    rows = [
-        {"Skill": pretty(s), "Job Listings": int(desc.str.contains(skill_regex(s), regex=True).sum())}
-        for s in SKILL_DATABASE
-    ]
-    out = pd.DataFrame(rows).sort_values("Job Listings", ascending=False)
-    return out[out["Job Listings"] > 0].head(15)
-
-
-@st.cache_data
-def resume_skill_counts():
-    """Most common skills in resume_data.csv (works if it has a 'skills' column)."""
-    if resume_df is None:
-        return None
-    col = next((c for c in resume_df.columns if c.lower() in ("skills", "skill")), None)
-    if col is None:
-        return None
-    counts = Counter()
-    for val in resume_df[col].dropna().astype(str):
-        items = re.findall(r"'([^']+)'", val) or val.split(",")
-        counts.update(i.strip().lower() for i in items if i.strip())
-    if not counts:
-        return None
-    return pd.DataFrame(counts.most_common(15), columns=["Skill", "Resumes"])
-
-
-def build_ats_report(role, ats, skill_score, quality_score, found, matched, missing, checks):
-    lines = [
-        "ATS RESUME REPORT",
-        "=" * 40,
-        f"Target role        : {role}",
-        f"Overall ATS score  : {ats:.0f}%",
-        f"Skill match        : {skill_score:.0f}%",
-        f"Resume quality     : {quality_score:.0f}%",
-        "",
-        "Skills found       : " + (", ".join(pretty(s) for s in found) or "None"),
-        "Matched skills     : " + (", ".join(pretty(s) for s in matched) or "None"),
-        "Missing skills     : " + (", ".join(pretty(s) for s in missing) or "None"),
-        "",
-        "Quality checklist:",
-    ]
-    lines += [f"  [{'x' if ok else ' '}] {label}" for label, ok in checks.items()]
-    return "\n".join(lines)
 
 
 # ============================================================
@@ -298,7 +260,6 @@ MENU_ITEMS = [
     "📊 EDA",
     "📄 ATS Score",
     "💼 Job Recommendation",
-    "📈 Salary Analytics",
     "💰 Salary Prediction",
     "ℹ️ About",
 ]
@@ -314,8 +275,8 @@ if menu == "🏠 Home":
         """
         Welcome to the **AI Resume Screening & Job Market Analytics** platform.
 
-        This application helps job seekers analyze their resumes, improve ATS scores,
-        discover suitable job roles, predict salaries, and explore job market trends.
+        Upload your resume to get an ATS score, find the job role that suits you best,
+        predict salaries, and explore job market trends.
         """
     )
     st.markdown("---")
@@ -418,7 +379,7 @@ elif menu == "📊 EDA":
 
 
 # ============================================================
-# ATS SCORE
+# ATS SCORE (simple)
 # ============================================================
 elif menu == "📄 ATS Score":
     st.title("📄 ATS Resume Score")
@@ -429,29 +390,17 @@ elif menu == "📄 ATS Score":
         "Upload Resume", type=["pdf", "docx"], help="Supported formats: PDF, DOCX"
     )
 
-    jd_text = st.text_area(
-        "📝 Job Description (optional)",
-        placeholder="Paste a job description here to score your resume against that job "
-                    "instead of the general role skills.",
-        height=120,
-    ).lower()
-
     if uploaded_file is None:
         st.info("📂 Please upload your resume in PDF or DOCX format.")
         st.stop()
 
     is_pdf = uploaded_file.name.lower().endswith(".pdf")
     is_docx = uploaded_file.name.lower().endswith(".docx")
-    if not (is_pdf or is_docx):
-        st.error("❌ Only PDF and DOCX files are supported.")
-        st.stop()
 
     if is_docx and not DOCX_AVAILABLE:
         st.error("❌ DOCX support needs the 'python-docx' package. "
                  "Add it to requirements.txt, or upload a PDF instead.")
         st.stop()
-
-    st.success("✅ Resume uploaded successfully!")
 
     # Extract text
     resume_text = ""
@@ -480,194 +429,128 @@ elif menu == "📄 ATS Score":
                  "please upload a text-based PDF or DOCX.")
         st.stop()
 
-    # Extract skills (whole-word match, with aliases)
+    # Extract skills and save them for the Job Recommendation page
     resume_skills = extract_skills(resume_text)
     st.session_state["resume_skills"] = resume_skills
     st.session_state["target_role"] = target_role
 
-    # Skills to match against: the pasted job description, or the role's skill list
+    # Score = 70% skill match for the chosen role + 30% resume quality
     required_skills = ROLE_SKILLS[target_role]
-    match_label = target_role
-    if jd_text.strip():
-        jd_skills = extract_skills(jd_text)
-        if jd_skills:
-            required_skills = jd_skills
-            match_label = "Job Description"
-        else:
-            st.warning("No known skills were found in the job description, "
-                       "so the role's standard skills are used instead.")
-
     matched_skills = [s for s in required_skills if s in resume_skills]
     missing_skills = [s for s in required_skills if s not in resume_skills]
     skill_score = len(matched_skills) / len(required_skills) * 100
 
-    # Resume quality checks
     quality_checks = resume_quality_checks(resume_text)
     quality_score = sum(quality_checks.values()) / len(quality_checks) * 100
 
-    # Overall ATS score = 70% skill match + 30% resume quality
     ats_score = 0.7 * skill_score + 0.3 * quality_score
 
-    st.subheader("📊 ATS Score")
+    st.success("✅ Resume uploaded successfully!")
+
+    st.subheader("📊 Your ATS Score")
     m1, m2, m3 = st.columns(3)
     m1.metric("Overall ATS Score", f"{ats_score:.0f}%")
-    m2.metric(f"Skill Match ({match_label})", f"{skill_score:.0f}%")
+    m2.metric(f"Skill Match ({target_role})", f"{skill_score:.0f}%")
     m3.metric("Resume Quality", f"{quality_score:.0f}%")
     st.progress(int(min(ats_score, 100)))
     st.caption("Overall score = 70% skill match + 30% resume quality.")
 
-    st.subheader("✅ Skills Found")
-    if resume_skills:
-        st.write(", ".join(pretty(s) for s in resume_skills))
-    else:
-        st.warning("No technical skills found in the uploaded resume.")
+    left, right = st.columns(2)
+    with left:
+        st.subheader("✅ Matched Skills")
+        if matched_skills:
+            st.success(", ".join(pretty(s) for s in matched_skills))
+        else:
+            st.warning("No matching skills found.")
+    with right:
+        st.subheader("❌ Missing Skills")
+        if missing_skills:
+            st.error(", ".join(pretty(s) for s in missing_skills))
+        else:
+            st.success("Your resume has all the required skills.")
 
-    st.subheader("🎯 Matched Skills")
-    if matched_skills:
-        for skill in matched_skills:
-            st.success(pretty(skill))
-    else:
-        st.warning("No matching skills found.")
+    with st.expander("🧾 Resume quality checklist"):
+        for label, ok in quality_checks.items():
+            st.write(f"{'✅' if ok else '❌'} {label}")
 
-    st.subheader("❌ Missing Skills")
-    if missing_skills:
-        for skill in missing_skills:
-            st.error(pretty(skill))
-    else:
-        st.success("Excellent! Your resume contains all required skills.")
-
-    st.subheader("🧾 Resume Quality Checklist")
-    for label, ok in quality_checks.items():
-        st.write(f"{'✅' if ok else '❌'} {label}")
-
-    st.subheader("💡 ATS Feedback")
     if ats_score >= 80:
-        st.success("Excellent resume! Your profile matches most of the required skills.")
+        st.success("Excellent resume! It matches most of the required skills.")
     elif ats_score >= 60:
-        st.info("Good resume. Adding the missing skills can improve your ATS score.")
+        st.info("Good resume. Adding the missing skills can improve your score.")
     elif ats_score >= 40:
-        st.warning("Average ATS score. Consider improving your technical skills and resume.")
+        st.warning("Average score. Consider adding more relevant skills.")
     else:
-        st.error("Low ATS score. Add more relevant technical skills to improve your chances.")
+        st.error("Low score. Add more relevant technical skills to improve your chances.")
 
-    st.download_button(
-        "⬇ Download ATS Report",
-        build_ats_report(match_label, ats_score, skill_score, quality_score,
-                         resume_skills, matched_skills, missing_skills, quality_checks),
-        file_name="ats_report.txt",
-        mime="text/plain",
-    )
+    st.info("➡️ Open the **Job Recommendation** page to see which job suits your resume best.")
 
 
 # ============================================================
-# JOB RECOMMENDATION
+# JOB RECOMMENDATION (based on the resume)
 # ============================================================
 elif menu == "💼 Job Recommendation":
-    st.title("💼 AI Job Recommendation")
-    st.write("Get job-role recommendations based on the skills extracted from your resume.")
+    st.title("💼 Job Recommendation")
+    st.write("The best-suited jobs for you, based on the skills found in your resume.")
     st.markdown("---")
 
     if "resume_skills" not in st.session_state:
-        st.warning("📄 Please upload your resume first from the ATS Score page.")
+        st.warning("📄 Please upload your resume first on the ATS Score page.")
         st.stop()
 
     candidate_skills = sorted({s.lower().strip() for s in st.session_state["resume_skills"] if s})
 
     if not candidate_skills:
         st.error("❌ No technical skills were detected in your resume.")
-        st.info("Please upload a resume containing skills such as Python, SQL, Machine Learning, Excel, etc.")
+        st.info("Add skills such as Python, SQL, Machine Learning, Excel, etc. and upload again.")
         st.stop()
 
-    st.subheader("🧠 Skills Detected From Your Resume")
-    skill_cols = st.columns(4)
-    for i, skill in enumerate(candidate_skills):
-        skill_cols[i % 4].success(pretty(skill))
+    st.subheader("🧠 Skills Found in Your Resume")
+    st.write(", ".join(pretty(s) for s in candidate_skills))
     st.markdown("---")
 
-    rows = []
-    for role, required in ROLE_SKILLS.items():
-        required = [s.lower().strip() for s in required]
-        matched = [s for s in required if s in candidate_skills]
-        missing = [s for s in required if s not in candidate_skills]
-        rows.append({
-            "Role": role,
-            "Match": len(matched) / len(required) * 100,
-            "Matched Skills": matched,
-            "Missing Skills": missing,
-        })
+    ranked = rank_roles(candidate_skills)
+    best = ranked.iloc[0]
 
-    all_roles_df = pd.DataFrame(rows).sort_values("Match", ascending=False)
+    # ----- Most suitable job -----
+    st.subheader("🏆 Most Suitable Job For You")
+    st.success(f"🎯 {best['Role']} — {best['Match']:.0f}% match")
+    st.progress(int(min(best["Match"], 100)))
+    st.write("**Why:** your resume has "
+             f"{len(best['Matched Skills'])} of the {len(best['Matched Skills']) + len(best['Missing Skills'])} "
+             f"skills this role needs: {', '.join(pretty(s) for s in best['Matched Skills']) or 'none'}.")
+    if best["Missing Skills"]:
+        st.write("**Learn next to improve:** " + ", ".join(pretty(s) for s in best["Missing Skills"]))
 
-    # Show how the role chosen on the ATS page compares
-    chosen_role = st.session_state.get("target_role")
-    if chosen_role:
-        chosen = all_roles_df[all_roles_df["Role"] == chosen_role].iloc[0]
-        st.info(f"🎯 Your selected target role on the ATS page: **{chosen_role}** "
-                f"({chosen['Match']:.0f}% skill match)")
+    if best["Match"] >= 70:
+        st.info("Your profile is strongly aligned with this role. Apply with confidence.")
+    elif best["Match"] >= 40:
+        st.info("You have a good base. Add the skills above and build a project to become a stronger fit.")
+    else:
+        st.warning("Your match is still low. Learn the skills above and add them to your resume.")
 
-    rec_df = all_roles_df[all_roles_df["Match"] >= 20]
-
-    if rec_df.empty:
-        st.error("❌ No suitable job roles were found for your current skills.")
-        st.info("Try adding more technical skills to your resume.")
-        st.stop()
-
-    best_role = rec_df.iloc[0]
-    st.subheader("🏆 Best Matching Career Role")
-    st.success(f"🎯 {best_role['Role']} — {best_role['Match']:.0f}% Match")
-    st.write("This role has the highest skill overlap with your resume.")
-
-    st.subheader("💼 Recommended Job Roles")
-    for _, rec in rec_df.head(5).iterrows():
-        match = rec["Match"]
-        if match >= 80:
-            status = "🟢 Excellent Match"
-        elif match >= 60:
-            status = "🟡 Good Match"
-        elif match >= 40:
-            status = "🟠 Moderate Match"
-        else:
-            status = "🔴 Low Match"
-
-        st.markdown("---")
-        st.subheader(f"💼 {rec['Role']}")
-        st.write(f"⭐ Match Score: {match:.0f}%")
-        st.write(status)
-        st.progress(int(min(match, 100)))
-
-        if rec["Matched Skills"]:
-            st.write("✅ Matched Skills:")
-            st.write(", ".join(pretty(s) for s in rec["Matched Skills"]))
+    # ----- Other suitable jobs -----
+    st.markdown("---")
+    st.subheader("💼 Other Suitable Jobs")
+    others = ranked.iloc[1:4]
+    for _, rec in others.iterrows():
+        st.write(f"**{rec['Role']}** — {rec['Match']:.0f}% match")
+        st.progress(int(min(rec["Match"], 100)))
         if rec["Missing Skills"]:
-            with st.expander("📌 Skills to Improve"):
-                st.write(", ".join(pretty(s) for s in rec["Missing Skills"]))
+            st.caption("Missing: " + ", ".join(pretty(s) for s in rec["Missing Skills"]))
 
+    # ----- Comparison chart -----
     st.markdown("---")
-    st.subheader("📊 Career Role Match Comparison")
-    fig = px.bar(rec_df.head(8), x="Match", y="Role", orientation="h", text="Match",
-                 title="Resume Skill Match by Job Role")
+    st.subheader("📊 Match With All Roles")
+    fig = px.bar(ranked, x="Match", y="Role", orientation="h", text="Match")
     fig.update_traces(texttemplate="%{text:.0f}%", textposition="outside")
     fig.update_layout(xaxis_title="Skill Match (%)", yaxis_title="Job Role",
-                      xaxis_range=[0, 105], yaxis={"categoryorder": "total ascending"})
+                      xaxis_range=[0, 110], yaxis={"categoryorder": "total ascending"})
     show_chart(fig)
 
+    # ----- Real job listings that match the resume -----
     st.markdown("---")
-    st.subheader("💡 Career Recommendation")
-    if best_role["Match"] >= 80:
-        st.success(f"Your resume is strongly aligned with {best_role['Role']}. "
-                   f"Focus on projects and experience related to this role.")
-    elif best_role["Match"] >= 60:
-        st.info(f"You have a good foundation for {best_role['Role']}. "
-                f"Add the missing skills shown above to improve your profile.")
-    else:
-        st.warning(f"Your current profile has limited alignment with {best_role['Role']}. "
-                   f"Consider developing the missing technical skills.")
-
-    # ---------- Real job matching from DataAnalyst.csv.zip ----------
-    st.markdown("---")
-    st.subheader("🧾 Top Matching Live Jobs")
-    st.caption("Job listings come from the DataAnalyst.csv.zip dataset (Glassdoor); "
-               "salaries are converted from USD to INR.")
+    st.subheader("🧾 Matching Job Listings")
+    st.caption("From the DataAnalyst.csv.zip dataset (Glassdoor); salaries converted from USD to INR.")
 
     needed_cols = ["Job Title", "Job Description", "Company Name", "Location"]
     if jobs_df is None or not all(c in jobs_df.columns for c in needed_cols):
@@ -683,12 +566,11 @@ elif menu == "💼 Job Recommendation":
 
         min_match = min(2, len(candidate_skills))
         top_jobs = (jobs[jobs["Match Count"] >= min_match]
-                    .sort_values("Match Count", ascending=False).head(10))
+                    .sort_values("Match Count", ascending=False).head(5))
 
         if top_jobs.empty:
-            st.error("❌ No job listings matched your skills.")
+            st.info("No job listings matched your skills.")
         else:
-            st.success(f"🎯 {len(top_jobs)} Matching Jobs Found")
             for idx, row in top_jobs.iterrows():
                 percent = min(int(row["Match Count"] / len(candidate_skills) * 100), 100)
                 job_skills = [s for s in candidate_skills if has_skill(s, desc[idx])]
@@ -696,117 +578,13 @@ elif menu == "💼 Job Recommendation":
 
                 st.markdown("---")
                 st.subheader(f"💼 {row['Job Title']}")
-                st.write(f"🏢 Company : {company}")
-                st.write(f"📍 Location : {row['Location']}")
+                st.write(f"🏢 {company}  |  📍 {row['Location']}")
                 if "Salary Estimate" in jobs.columns:
-                    st.write(f"💵 Salary : {estimate_to_inr(row['Salary Estimate'])}")
+                    st.write(f"💵 {estimate_to_inr(row['Salary Estimate'])}")
                 st.progress(percent)
                 st.write(f"⭐ {percent}% of your skills match: " + ", ".join(pretty(s) for s in job_skills))
                 with st.expander("📄 View Job Description"):
                     st.write(row["Job Description"])
-
-
-# ============================================================
-# SALARY ANALYTICS
-# ============================================================
-elif menu == "📈 Salary Analytics":
-    need_salary_data()
-    st.title("📈 Salary Analytics Dashboard")
-    st.write("Business insights from the Data Science job market: what pays more, and which skills are in demand.")
-
-    df = salary_df.copy()
-    st.markdown("---")
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("💰 Average Salary", f"₹ {df['salary_in_inr'].mean():,.0f}")
-    c2.metric("📈 Highest Salary", f"₹ {df['salary_in_inr'].max():,.0f}")
-    c3.metric("📉 Lowest Salary", f"₹ {df['salary_in_inr'].min():,.0f}")
-    c4.metric("🌍 Countries", df["company_location"].nunique())
-    st.markdown("---")
-
-    st.subheader("💼 Average Salary by Experience Level")
-    avg_salary = df.groupby("experience_level")["salary_in_inr"].mean().reset_index()
-    fig = px.bar(avg_salary, x="experience_level", y="salary_in_inr", color="salary_in_inr",
-                 category_orders={"experience_level": EXP_ORDER},
-                 text_auto=".2s", title="Average Salary by Experience Level")
-    fig.update_layout(xaxis_title="Experience Level", yaxis_title="Average Salary (₹)")
-    show_chart(fig)
-
-    st.subheader("🏆 Top 10 Highest Paying Job Titles")
-    st.caption("Job titles with fewer than 3 records are ignored when enough data is available.")
-    top_jobs = top_paying_titles(df)
-    fig = px.bar(top_jobs, x="salary_in_inr", y="job_title", orientation="h",
-                 color="salary_in_inr", text_auto=".2s")
-    fig.update_layout(xaxis_title="Average Salary (₹)", yaxis_title="Job Title",
-                      yaxis={"categoryorder": "total ascending"})
-    show_chart(fig)
-
-    st.subheader("📅 Average Salary by Experience Level and Year")
-    heat = df.groupby(["experience_level", "work_year"])["salary_in_inr"].mean().reset_index()
-    heat["work_year"] = heat["work_year"].astype(str)
-    fig = px.density_heatmap(heat, x="work_year", y="experience_level", z="salary_in_inr",
-                             histfunc="avg", category_orders={"experience_level": EXP_ORDER},
-                             color_continuous_scale="Blues", text_auto=".2s")
-    fig.update_layout(xaxis_title="Work Year", yaxis_title="Experience Level")
-    show_chart(fig)
-
-    st.subheader("🏠 Average Salary by Work Type")
-    remote_salary = df.groupby("remote_label")["salary_in_inr"].mean().reset_index()
-    fig = px.bar(remote_salary, x="remote_label", y="salary_in_inr", color="salary_in_inr",
-                 text_auto=".2s")
-    fig.update_layout(xaxis_title="Work Type", yaxis_title="Average Salary (₹)")
-    show_chart(fig)
-
-    st.subheader("💵 Average Salary by Company Size")
-    company_salary = df.groupby("company_size")["salary_in_inr"].mean().reset_index()
-    fig = px.bar(company_salary, x="company_size", y="salary_in_inr", color="salary_in_inr",
-                 category_orders={"company_size": SIZE_ORDER}, text_auto=".2s")
-    fig.update_layout(xaxis_title="Company Size", yaxis_title="Average Salary (₹)")
-    show_chart(fig)
-
-    st.subheader("🌍 Top Hiring Countries")
-    countries = df["company_location"].value_counts().head(10).reset_index()
-    countries.columns = ["Country", "Jobs"]
-    show_chart(px.bar(countries, x="Country", y="Jobs", color="Jobs", text_auto=True))
-
-    st.subheader("🏢 Company Size Distribution")
-    company_df = df["company_size"].value_counts().reset_index()
-    company_df.columns = ["Company Size", "Count"]
-    show_chart(px.pie(company_df, names="Company Size", values="Count", hole=0.4))
-
-    st.subheader("📋 Employment Type")
-    employment_df = df["employment_type"].value_counts().reset_index()
-    employment_df.columns = ["Employment Type", "Count"]
-    show_chart(px.bar(employment_df, x="Employment Type", y="Count", color="Count",
-                      text_auto=True))
-
-    # Skill demand from real job listings
-    st.markdown("---")
-    st.subheader("🛠️ Most In-Demand Skills in Job Listings")
-    demand = job_skill_demand()
-    if demand is None or demand.empty:
-        st.warning("Job listings dataset (DataAnalyst.csv.zip) is not available, "
-                   "so skill demand cannot be shown.")
-    else:
-        fig = px.bar(demand, x="Job Listings", y="Skill", orientation="h",
-                     color="Job Listings", text_auto=True,
-                     title="Number of Job Listings Mentioning Each Skill")
-        fig.update_layout(yaxis={"categoryorder": "total ascending"})
-        show_chart(fig)
-        st.info(f"Most requested skill: **{demand.iloc[0]['Skill']}** "
-                f"({int(demand.iloc[0]['Job Listings']):,} listings).")
-
-    # Key insights
-    st.markdown("---")
-    st.subheader("🔑 Key Insights")
-    best_exp = avg_salary.sort_values("salary_in_inr", ascending=False).iloc[0]
-    best_remote = remote_salary.sort_values("salary_in_inr", ascending=False).iloc[0]
-    st.write(f"- **{best_exp['experience_level']}** level has the highest average salary "
-             f"(₹{best_exp['salary_in_inr']:,.0f}).")
-    st.write(f"- **{best_remote['remote_label']}** roles pay the most on average "
-             f"(₹{best_remote['salary_in_inr']:,.0f}).")
-    st.write(f"- The top-paying job title is **{top_jobs.iloc[0]['job_title']}** "
-             f"(₹{top_jobs.iloc[0]['salary_in_inr']:,.0f} on average).")
 
 
 # ============================================================
@@ -958,17 +736,15 @@ elif menu == "ℹ️ About":
 
         This project uses Data Analytics to:
 
-        - Analyze resumes
-        - Calculate ATS scores (against a role or a pasted job description)
-        - Recommend job roles and live job listings
-        - Analyze salary trends and skill demand
+        - Analyze resumes and calculate an ATS score
+        - Recommend the most suitable job role for your resume
+        - Match your skills with real job listings
+        - Explore salary data (EDA)
         - Predict salaries with a Random Forest model
 
         **Datasets Used**
         - ds_salaries.csv: data science salaries (USD converted to INR)
         - DataAnalyst.csv.zip: job listings
-        - resume_data.csv: sample resumes
-        - 01_people.csv: people dataset
 
         **Technologies Used**
         - Python
