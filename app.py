@@ -632,9 +632,6 @@ elif menu == "💰 Salary Prediction":
     latest_year = int(role_df["work_year"].max())
     india_factor, factor_note = india_salary_factor(salary_df)
 
-    market = st.radio("🌍 Salary Market", ["India (adjusted)", "Global (dataset as-is)"],
-                      horizontal=True)
-
     available_roles = [r for r in ROLE_SKILLS if r in set(role_df["main_role"])]
 
     c1, c2 = st.columns(2)
@@ -664,12 +661,18 @@ elif menu == "💰 Salary Prediction":
         typical_usd = tree_preds.median()
         low_usd, high_usd = tree_preds.quantile(0.25), tree_preds.quantile(0.75)
 
-        scale = USD_TO_INR * (india_factor if market.startswith("India") else 1)
+        scale = USD_TO_INR * india_factor
         pred = typical_usd * scale
         low, high = low_usd * scale, high_usd * scale
 
         st.success("🎉 Prediction completed")
-        
+        m1, m2 = st.columns(2)
+        m1.metric("Yearly Salary", f"₹ {int(pred):,}")
+        m2.metric("Monthly Salary", f"₹ {int(pred / 12):,}")
+        st.info(f"📊 Likely range: ₹ {int(low):,}  -  ₹ {int(high):,}")
+        st.caption(f"Prediction uses the latest year in the data ({latest_year}). "
+                   f"Extreme salaries are capped to avoid inflated results. Model R² on test data: {r2:.2f}.")
+        st.caption(f"India adjustment: global salaries × {india_factor:.2f} ({factor_note}).")
 
 
 # ============================================================
